@@ -158,7 +158,24 @@
         <form id="question-form"></form>
       </details>
 
-      <button id="switch-player" type="button" class="secondary">Switch player</button>
+      <div class="actions">
+        <button id="rename-button" type="button" class="secondary">Change display name</button>
+        <button id="switch-player" type="button" class="secondary">Switch player</button>
+      </div>
+    </section>
+
+    <section id="rename-screen" hidden>
+      <h2>Change display name</h2>
+      <form id="rename-form">
+        <label>
+          Leaderboard name
+          <input id="new-name" type="text" autocomplete="nickname" maxlength="40" required>
+        </label>
+        <div class="button-row">
+          <button type="submit">Save name</button>
+          <button id="cancel-rename" type="button" class="secondary">Cancel</button>
+        </div>
+      </form>
     </section>
 
     <section id="game" hidden>
@@ -251,6 +268,8 @@
     const leaderboard = $("#leaderboard");
     const activity = $("#activity");
     const editor = $("#editor");
+    const renameScreen = $("#rename-screen");
+    const newName = $("#new-name");
     const email = $("#email");
     const playerName = $("#player-name");
     const questionForm = $("#question-form");
@@ -270,7 +289,7 @@
     editForm.querySelector("button").textContent = "Save changes";
 
     function show(screen) {
-      for (const section of [entry, home, game, leaderboard, activity, editor]) {
+      for (const section of [entry, home, game, leaderboard, activity, editor, renameScreen]) {
         section.hidden = section !== screen;
       }
       status.textContent = "";
@@ -320,6 +339,12 @@
       status.textContent = "";
     }
 
+    function showPlayerHome(savedPlayer) {
+      player = savedPlayer;
+      $("#welcome").textContent = `Welcome, ${player.display_name}!`;
+      show(home);
+    }
+
     email.addEventListener("input", resetNameField);
 
     entry.addEventListener("submit", async event => {
@@ -347,13 +372,46 @@
           return;
         }
 
-        player = players[0];
         try { localStorage.setItem(storageKey, address); } catch {}
-        $("#welcome").textContent = `Welcome, ${player.display_name}!`;
-        show(home);
+        showPlayerHome(players[0]);
       });
 
       if (!entry.hidden && !$("#name-field").hidden) playerName.focus();
+    });
+
+    $("#rename-button").addEventListener("click", () => {
+      newName.value = player.display_name;
+      show(renameScreen);
+      newName.focus();
+      newName.select();
+    });
+
+    $("#cancel-rename").addEventListener("click", () => {
+      show(home);
+      $("#rename-button").focus();
+    });
+
+    $("#rename-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const name = newName.value.trim();
+
+      if (!name) {
+        status.textContent = "Enter the name you want on the leaderboard.";
+        newName.focus();
+        return;
+      }
+
+      await run("Saving your display name…", async () => {
+        const [savedPlayer] = await rpc("change_my_display_name", {
+          p_player_id: player.player_id,
+          p_display_name: name
+        });
+
+        showPlayerHome(savedPlayer);
+        status.textContent = "Display name updated.";
+      });
+
+      if (!home.hidden) $("#rename-button").focus();
     });
 
     function questionParameters(form) {
@@ -682,6 +740,7 @@
       player = null;
       question = null;
       editingId = null;
+      newName.value = "";
       $("#history").replaceChildren();
       try { localStorage.removeItem(storageKey); } catch {}
       entry.reset();
