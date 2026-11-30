@@ -21,17 +21,17 @@
     }
 
     main {
-      width: min(100%, 440px);
-      background: #fffaf0;
+      width: min(100%, 460px);
       padding: clamp(24px, 6vw, 40px);
+      background: #fffaf0;
       border-top: 8px solid #ffbc42;
       border-radius: 12px;
+      overflow-wrap: anywhere;
     }
 
     h1 { margin: 0 0 8px; font-size: 2.4rem; line-height: 1; }
-    h2 { overflow-wrap: anywhere; }
     p { line-height: 1.5; }
-    form { display: grid; gap: 16px; }
+    form, .choices { display: grid; gap: 14px; }
     label { display: grid; gap: 6px; font-weight: 650; }
 
     input, textarea, select, button {
@@ -58,6 +58,8 @@
     }
 
     button:disabled { opacity: .65; cursor: wait; }
+    .secondary { background: #e6e9ed; color: #17243b; }
+    #back { margin-top: 14px; }
 
     details {
       margin: 16px 0;
@@ -69,6 +71,27 @@
     summary { cursor: pointer; font-weight: 700; }
     details[open] summary { margin-bottom: 16px; }
     [role="status"]:empty { display: none; }
+
+    fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+    legend { margin-bottom: 14px; font-weight: 700; font-size: 1.15rem; }
+
+    .choice {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 12px;
+      border: 1px solid #a9afb5;
+      border-radius: 6px;
+      background: white;
+      cursor: pointer;
+    }
+
+    .choice:has(input:checked) {
+      border-color: #174e76;
+      background: #e8f2fa;
+    }
+
+    .choice input { width: auto; flex: none; margin: 0; }
   </style>
 </head>
 <body>
@@ -81,34 +104,25 @@
         Email address
         <input id="email" type="email" autocomplete="email" required>
       </label>
-
       <label id="name-field" hidden>
         Leaderboard name
-        <input id="player-name" type="text" autocomplete="nickname" maxlength="40">
+        <input id="player-name" autocomplete="nickname" maxlength="40">
       </label>
-
-      <button id="continue-button" type="submit">Continue</button>
+      <button type="submit">Continue</button>
     </form>
-
-    <p id="entry-status" role="status"></p>
 
     <section id="home" hidden>
       <h2 id="welcome"></h2>
+      <button id="play-button" type="button">Play</button>
 
       <details id="submit-panel">
         <summary>Submit a question</summary>
-
         <form id="question-form">
-          <label>
-            Question
-            <textarea name="question" rows="3" required></textarea>
-          </label>
-
+          <label>Question <textarea name="question" rows="3" required></textarea></label>
           <label>Choice A <input name="choice_a" required></label>
           <label>Choice B <input name="choice_b" required></label>
           <label>Choice C <input name="choice_c" required></label>
           <label>Choice D <input name="choice_d" required></label>
-
           <label>
             Correct answer
             <select name="correct" required>
@@ -119,14 +133,33 @@
               <option value="D">Choice D</option>
             </select>
           </label>
-
-          <button id="submit-question" type="submit">Submit question</button>
+          <button type="submit">Submit question</button>
         </form>
       </details>
 
-      <p id="submit-status" role="status"></p>
-      <button id="switch-player" type="button">Switch player</button>
+      <button id="switch-player" type="button" class="secondary">Switch player</button>
     </section>
+
+    <section id="game" hidden>
+      <h2>Play</h2>
+      <form id="answer-form" hidden>
+        <fieldset>
+          <legend id="prompt"></legend>
+          <div id="choices" class="choices"></div>
+        </fieldset>
+        <button type="submit">Lock in answer</button>
+      </form>
+
+      <div id="result" hidden>
+        <h3 id="verdict"></h3>
+        <p id="answer-detail"></p>
+      </div>
+
+      <button id="next" type="button" hidden>Next question</button>
+      <button id="back" type="button" class="secondary">Back to home</button>
+    </section>
+
+    <p id="status" role="status"></p>
   </main>
 
   <script>
@@ -134,112 +167,112 @@
     const publishableKey = "sb_publishable_L3NvQHfdF6_6kO2kcYWEWg_iYduQMH8";
     const storageKey = "itysq.playerEmail";
 
-    const entryForm = document.querySelector("#entry-form");
-    const email = document.querySelector("#email");
-    const nameField = document.querySelector("#name-field");
-    const playerName = document.querySelector("#player-name");
-    const continueButton = document.querySelector("#continue-button");
-    const entryStatus = document.querySelector("#entry-status");
+    const $ = (selector) => document.querySelector(selector);
+    const entry = $("#entry-form");
+    const home = $("#home");
+    const game = $("#game");
+    const email = $("#email");
+    const playerName = $("#player-name");
+    const questionForm = $("#question-form");
+    const answerForm = $("#answer-form");
+    const status = $("#status");
 
-    const home = document.querySelector("#home");
-    const welcome = document.querySelector("#welcome");
-    const submitPanel = document.querySelector("#submit-panel");
-    const questionForm = document.querySelector("#question-form");
-    const submitButton = document.querySelector("#submit-question");
-    const submitStatus = document.querySelector("#submit-status");
-    const switchButton = document.querySelector("#switch-player");
+    let player = null;
+    let question = null;
+    let busy = false;
 
-    let currentPlayer = null;
+    function show(screen) {
+      for (const section of [entry, home, game]) {
+        section.hidden = section !== screen;
+      }
+      status.textContent = "";
+    }
 
-    async function callQuizFunction(functionName, parameters) {
-      const response = await fetch(`${projectUrl}/rest/v1/rpc/${functionName}`, {
+    async function rpc(name, args) {
+      const response = await fetch(`${projectUrl}/rest/v1/rpc/${name}`, {
         method: "POST",
         headers: {
-          "apikey": publishableKey,
+          apikey: publishableKey,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify(parameters)
+        body: JSON.stringify(args)
       });
 
       if (!response.ok) {
         const error = await response.json().catch(() => null);
-        throw new Error(error?.message || `Quiz request failed (${response.status}).`);
+        throw new Error(error?.message || `Request failed (${response.status}).`);
       }
-
       return response.json();
     }
 
-    function resetNameField() {
-      nameField.hidden = true;
-      playerName.required = false;
-      playerName.value = "";
-      continueButton.textContent = "Continue";
-      entryStatus.textContent = "";
+    async function run(message, action) {
+      if (busy) return;
+      busy = true;
+      const controls = document.querySelectorAll("button, input, textarea, select");
+      controls.forEach(control => { control.disabled = true; });
+      status.textContent = message;
+
+      try {
+        await action();
+      } catch (error) {
+        status.textContent = `Could not complete the request. ${error.message}`;
+      } finally {
+        controls.forEach(control => { control.disabled = false; });
+        busy = false;
+      }
     }
 
-    entryForm.addEventListener("submit", async (event) => {
+    function resetNameField() {
+      $("#name-field").hidden = true;
+      playerName.required = false;
+      playerName.value = "";
+      entry.querySelector("button").textContent = "Continue";
+      status.textContent = "";
+    }
+
+    email.addEventListener("input", resetNameField);
+
+    entry.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (continueButton.disabled) return;
-
       const address = email.value.trim().toLowerCase();
-      const displayName = nameField.hidden ? null : playerName.value.trim();
+      const name = $("#name-field").hidden ? null : playerName.value.trim();
 
-      if (!nameField.hidden && !displayName) {
-        entryStatus.textContent = "Enter the name you want on the leaderboard.";
+      if (name === "") {
+        status.textContent = "Enter the name you want on the leaderboard.";
         playerName.focus();
         return;
       }
 
-      continueButton.disabled = true;
-      email.readOnly = true;
-      playerName.readOnly = true;
-      entryStatus.textContent = "Loading…";
-
-      try {
-        const players = await callQuizFunction("enter_quiz", {
+      await run("Loading…", async () => {
+        const players = await rpc("enter_quiz", {
           p_email: address,
-          p_display_name: displayName
+          p_display_name: name
         });
 
-        if (players.length === 0) {
-          nameField.hidden = false;
+        if (!players.length) {
+          $("#name-field").hidden = false;
           playerName.required = true;
-          continueButton.textContent = "Join quiz";
-          entryStatus.textContent = "First visit! Choose a name for the leaderboard.";
-          playerName.focus();
+          entry.querySelector("button").textContent = "Join quiz";
+          status.textContent = "First visit! Choose a name for the leaderboard.";
           return;
         }
 
-        currentPlayer = players[0];
+        player = players[0];
         try { localStorage.setItem(storageKey, address); } catch {}
+        $("#welcome").textContent = `Welcome, ${player.display_name}!`;
+        show(home);
+      });
 
-        welcome.textContent = `Welcome, ${currentPlayer.display_name}!`;
-        entryStatus.textContent = "";
-        entryForm.hidden = true;
-        home.hidden = false;
-      } catch (error) {
-        entryStatus.textContent = `Could not enter the quiz. ${error.message}`;
-      } finally {
-        continueButton.disabled = false;
-        email.readOnly = false;
-        playerName.readOnly = false;
-      }
+      if (!entry.hidden && !$("#name-field").hidden) playerName.focus();
     });
 
-    email.addEventListener("input", resetNameField);
-
-    questionForm.addEventListener("submit", async (event) => {
+    questionForm.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!currentPlayer || submitButton.disabled) return;
-
       const fields = new FormData(questionForm);
-      submitButton.disabled = true;
-      switchButton.disabled = true;
-      submitStatus.textContent = "Submitting…";
 
-      try {
-        await callQuizFunction("submit_question", {
-          p_player_id: currentPlayer.player_id,
+      run("Submitting…", async () => {
+        await rpc("submit_question", {
+          p_player_id: player.player_id,
           p_question_text: fields.get("question"),
           p_choice_a: fields.get("choice_a"),
           p_choice_b: fields.get("choice_b"),
@@ -249,34 +282,105 @@
         });
 
         questionForm.reset();
-        submitPanel.open = false;
-        submitStatus.textContent = "Question submitted! Other players can now answer it.";
-      } catch (error) {
-        submitStatus.textContent = `Could not submit the question. ${error.message}`;
-      } finally {
-        submitButton.disabled = false;
-        switchButton.disabled = false;
-      }
+        $("#submit-panel").open = false;
+        status.textContent = "Question submitted! Other players can now answer it.";
+      });
     });
 
-    switchButton.addEventListener("click", () => {
-      currentPlayer = null;
+    function choiceText(letter) {
+      return `${letter}. ${question["choice_" + letter.toLowerCase()]}`;
+    }
+
+    function drawQuestion() {
+      if (busy) return;
+      show(game);
+      question = null;
+      answerForm.hidden = true;
+      $("#result").hidden = true;
+      $("#next").hidden = false;
+      $("#next").textContent = "Try again";
+
+      run("Finding a question…", async () => {
+        const rows = await rpc("get_next_question", {
+          p_player_id: player.player_id
+        });
+
+        if (!rows.length) {
+          $("#next").textContent = "Check again";
+          status.textContent = "You’re all caught up. Check back when someone adds a question.";
+          return;
+        }
+
+        question = rows[0];
+        $("#prompt").textContent = question.question_text;
+        const choices = $("#choices");
+        choices.replaceChildren();
+
+        for (const letter of ["A", "B", "C", "D"]) {
+          const label = document.createElement("label");
+          label.className = "choice";
+
+          const radio = document.createElement("input");
+          radio.type = "radio";
+          radio.name = "answer";
+          radio.value = letter;
+          radio.required = true;
+
+          label.append(radio, document.createTextNode(choiceText(letter)));
+          choices.append(label);
+        }
+
+        $("#next").hidden = true;
+        answerForm.hidden = false;
+        status.textContent = "";
+      });
+    }
+
+    answerForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const selected = new FormData(answerForm).get("answer");
+      if (!question || !selected) return;
+
+      run("Checking your answer…", async () => {
+        const [result] = await rpc("submit_answer", {
+          p_player_id: player.player_id,
+          p_question_id: question.question_id,
+          p_selected_choice: selected
+        });
+
+        answerForm.hidden = true;
+        $("#verdict").textContent = result.is_correct ? "Correct!" : "Incorrect";
+        const saved = choiceText(result.selected_choice);
+        const correct = choiceText(result.correct_choice);
+        $("#answer-detail").textContent = result.is_correct
+          ? `You chose ${saved}. You earned 1 point.`
+          : `You chose ${saved}. The correct answer was ${correct}.`;
+
+        $("#result").hidden = false;
+        $("#next").textContent = "Next question";
+        $("#next").hidden = false;
+        status.textContent = "";
+      });
+    });
+
+    $("#play-button").addEventListener("click", drawQuestion);
+    $("#next").addEventListener("click", drawQuestion);
+    $("#back").addEventListener("click", () => show(home));
+
+    $("#switch-player").addEventListener("click", () => {
+      player = null;
+      question = null;
       try { localStorage.removeItem(storageKey); } catch {}
-
+      entry.reset();
       questionForm.reset();
-      submitPanel.open = false;
-      submitStatus.textContent = "";
-      welcome.textContent = "";
-
-      entryForm.reset();
+      $("#submit-panel").open = false;
       resetNameField();
-      home.hidden = true;
-      entryForm.hidden = false;
+      show(entry);
       email.focus();
     });
 
     try { email.value = localStorage.getItem(storageKey) || ""; } catch {}
-    if (email.value && email.validity.valid) entryForm.requestSubmit();
+    if (email.value && email.validity.valid) entry.requestSubmit();
   </script>
 </body>
 </html>
