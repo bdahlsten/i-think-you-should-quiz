@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>I Think You Should Quiz</title>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: #17243b;
+      color: #17243b;
+      font-family: system-ui, sans-serif;
+    }
+
+    main {
+      width: min(100%, 440px);
+      background: #fffaf0;
+      padding: clamp(24px, 6vw, 40px);
+      border-top: 8px solid #ffbc42;
+      border-radius: 12px;
+    }
+
+    h1 { margin: 0 0 8px; font-size: 2.4rem; line-height: 1; }
+    p { line-height: 1.5; }
+    form { display: grid; gap: 16px; }
+    label { display: grid; gap: 6px; font-weight: 650; }
+
+    input, button {
+      width: 100%;
+      padding: 12px;
+      border-radius: 6px;
+      font: inherit;
+    }
+
+    input { border: 1px solid #777; }
+    button {
+      border: 0;
+      background: #174e76;
+      color: white;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:disabled { opacity: .65; cursor: wait; }
+    #status:empty { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>I Think You Should Quiz</h1>
+    <p>Trivia about <em>I Think You Should Leave</em>.</p>
+
+    <form id="entry">
+      <label>
+        Email address
+        <input id="email" type="email" autocomplete="email" required>
+      </label>
+
+      <label id="name-field" hidden>
+        Leaderboard name
+        <input id="name" type="text" autocomplete="nickname" maxlength="40">
+      </label>
+
+      <button id="continue" type="submit">Continue</button>
+    </form>
+
+    <section id="home" hidden>
+      <h2 id="welcome"></h2>
+      <button id="switch" type="button">Switch player</button>
+    </section>
+
+    <p id="status" role="status"></p>
+  </main>
+
+  <script>
+    const projectUrl = "https://vuzakdgeziqtgicttmeu.supabase.co";
+    const publishableKey = "sb_publishable_L3NvQHfdF6_6kO2kcYWEWg_iYduQMH8";
+    const storageKey = "itysq.playerEmail";
+
+    const entry = document.querySelector("#entry");
+    const email = document.querySelector("#email");
+    const nameField = document.querySelector("#name-field");
+    const playerName = document.querySelector("#name");
+    const continueButton = document.querySelector("#continue");
+    const home = document.querySelector("#home");
+    const welcome = document.querySelector("#welcome");
+    const status = document.querySelector("#status");
+
+    function resetNameField() {
+      nameField.hidden = true;
+      playerName.required = false;
+      playerName.value = "";
+      continueButton.textContent = "Continue";
+      status.textContent = "";
+    }
+
+    async function enterQuiz(event) {
+      event.preventDefault();
+      const address = email.value.trim().toLowerCase();
+      const displayName = nameField.hidden ? null : playerName.value.trim();
+
+      if (!nameField.hidden && !displayName) {
+        status.textContent = "Enter the name you want on the leaderboard.";
+        playerName.focus();
+        return;
+      }
+
+      continueButton.disabled = true;
+      email.readOnly = true;
+      playerName.readOnly = true;
+      status.textContent = "Loading…";
+
+      try {
+        const response = await fetch(`${projectUrl}/rest/v1/rpc/enter_quiz`, {
+          method: "POST",
+          headers: {
+            "apikey": publishableKey,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            p_email: address,
+            p_display_name: displayName
+          })
+        });
+
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.message || "Could not connect to the quiz.");
+        }
+
+        if (data.length === 0) {
+          nameField.hidden = false;
+          playerName.required = true;
+          continueButton.textContent = "Join quiz";
+          status.textContent = "First visit! Choose a name for the leaderboard.";
+          playerName.focus();
+          return;
+        }
+
+        const player = data[0];
+        try { localStorage.setItem(storageKey, address); } catch {}
+        welcome.textContent = `Welcome, ${player.display_name}!`;
+        entry.hidden = true;
+        home.hidden = false;
+        status.textContent = "";
+      } catch (error) {
+        status.textContent = `Could not enter the quiz. ${error.message}`;
+      } finally {
+        continueButton.disabled = false;
+        email.readOnly = false;
+        playerName.readOnly = false;
+      }
+    }
+
+    entry.addEventListener("submit", enterQuiz);
+    email.addEventListener("input", resetNameField);
+
+    document.querySelector("#switch").addEventListener("click", () => {
+      try { localStorage.removeItem(storageKey); } catch {}
+      entry.reset();
+      resetNameField();
+      home.hidden = true;
+      entry.hidden = false;
+      email.focus();
+    });
+
+    try { email.value = localStorage.getItem(storageKey) || ""; } catch {}
+    if (email.value && email.validity.valid) entry.requestSubmit();
+  </script>
+</body>
+</html>
