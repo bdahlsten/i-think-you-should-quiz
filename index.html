@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>I Think You Should Quiz</title>
+
   <style>
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
@@ -28,18 +29,26 @@
     }
 
     h1 { margin: 0 0 8px; font-size: 2.4rem; line-height: 1; }
+    h2 { overflow-wrap: anywhere; }
     p { line-height: 1.5; }
     form { display: grid; gap: 16px; }
     label { display: grid; gap: 6px; font-weight: 650; }
 
-    input, button {
+    input, textarea, select, button {
       width: 100%;
       padding: 12px;
       border-radius: 6px;
       font: inherit;
     }
 
-    input { border: 1px solid #777; }
+    input, textarea, select {
+      border: 1px solid #777;
+      background: white;
+      color: #17243b;
+    }
+
+    textarea { resize: vertical; }
+
     button {
       border: 0;
       background: #174e76;
@@ -49,7 +58,17 @@
     }
 
     button:disabled { opacity: .65; cursor: wait; }
-    #status:empty { display: none; }
+
+    details {
+      margin: 16px 0;
+      border: 1px solid #a9afb5;
+      border-radius: 6px;
+      padding: 12px;
+    }
+
+    summary { cursor: pointer; font-weight: 700; }
+    details[open] summary { margin-bottom: 16px; }
+    [role="status"]:empty { display: none; }
   </style>
 </head>
 <body>
@@ -57,7 +76,7 @@
     <h1>I Think You Should Quiz</h1>
     <p>Trivia about <em>I Think You Should Leave</em>.</p>
 
-    <form id="entry">
+    <form id="entry-form">
       <label>
         Email address
         <input id="email" type="email" autocomplete="email" required>
@@ -65,18 +84,49 @@
 
       <label id="name-field" hidden>
         Leaderboard name
-        <input id="name" type="text" autocomplete="nickname" maxlength="40">
+        <input id="player-name" type="text" autocomplete="nickname" maxlength="40">
       </label>
 
-      <button id="continue" type="submit">Continue</button>
+      <button id="continue-button" type="submit">Continue</button>
     </form>
+
+    <p id="entry-status" role="status"></p>
 
     <section id="home" hidden>
       <h2 id="welcome"></h2>
-      <button id="switch" type="button">Switch player</button>
-    </section>
 
-    <p id="status" role="status"></p>
+      <details id="submit-panel">
+        <summary>Submit a question</summary>
+
+        <form id="question-form">
+          <label>
+            Question
+            <textarea name="question" rows="3" required></textarea>
+          </label>
+
+          <label>Choice A <input name="choice_a" required></label>
+          <label>Choice B <input name="choice_b" required></label>
+          <label>Choice C <input name="choice_c" required></label>
+          <label>Choice D <input name="choice_d" required></label>
+
+          <label>
+            Correct answer
+            <select name="correct" required>
+              <option value="">Choose the correct answer</option>
+              <option value="A">Choice A</option>
+              <option value="B">Choice B</option>
+              <option value="C">Choice C</option>
+              <option value="D">Choice D</option>
+            </select>
+          </label>
+
+          <button id="submit-question" type="submit">Submit question</button>
+        </form>
+      </details>
+
+      <p id="submit-status" role="status"></p>
+      <button id="switch-player" type="button">Switch player</button>
+    </section>
   </main>
 
   <script>
@@ -84,30 +134,58 @@
     const publishableKey = "sb_publishable_L3NvQHfdF6_6kO2kcYWEWg_iYduQMH8";
     const storageKey = "itysq.playerEmail";
 
-    const entry = document.querySelector("#entry");
+    const entryForm = document.querySelector("#entry-form");
     const email = document.querySelector("#email");
     const nameField = document.querySelector("#name-field");
-    const playerName = document.querySelector("#name");
-    const continueButton = document.querySelector("#continue");
+    const playerName = document.querySelector("#player-name");
+    const continueButton = document.querySelector("#continue-button");
+    const entryStatus = document.querySelector("#entry-status");
+
     const home = document.querySelector("#home");
     const welcome = document.querySelector("#welcome");
-    const status = document.querySelector("#status");
+    const submitPanel = document.querySelector("#submit-panel");
+    const questionForm = document.querySelector("#question-form");
+    const submitButton = document.querySelector("#submit-question");
+    const submitStatus = document.querySelector("#submit-status");
+    const switchButton = document.querySelector("#switch-player");
+
+    let currentPlayer = null;
+
+    async function callQuizFunction(functionName, parameters) {
+      const response = await fetch(`${projectUrl}/rest/v1/rpc/${functionName}`, {
+        method: "POST",
+        headers: {
+          "apikey": publishableKey,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(parameters)
+      });
+
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new Error(error?.message || `Quiz request failed (${response.status}).`);
+      }
+
+      return response.json();
+    }
 
     function resetNameField() {
       nameField.hidden = true;
       playerName.required = false;
       playerName.value = "";
       continueButton.textContent = "Continue";
-      status.textContent = "";
+      entryStatus.textContent = "";
     }
 
-    async function enterQuiz(event) {
+    entryForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (continueButton.disabled) return;
+
       const address = email.value.trim().toLowerCase();
       const displayName = nameField.hidden ? null : playerName.value.trim();
 
       if (!nameField.hidden && !displayName) {
-        status.textContent = "Enter the name you want on the leaderboard.";
+        entryStatus.textContent = "Enter the name you want on the leaderboard.";
         playerName.focus();
         return;
       }
@@ -115,64 +193,90 @@
       continueButton.disabled = true;
       email.readOnly = true;
       playerName.readOnly = true;
-      status.textContent = "Loading…";
+      entryStatus.textContent = "Loading…";
 
       try {
-        const response = await fetch(`${projectUrl}/rest/v1/rpc/enter_quiz`, {
-          method: "POST",
-          headers: {
-            "apikey": publishableKey,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            p_email: address,
-            p_display_name: displayName
-          })
+        const players = await callQuizFunction("enter_quiz", {
+          p_email: address,
+          p_display_name: displayName
         });
 
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.message || "Could not connect to the quiz.");
-        }
-
-        if (data.length === 0) {
+        if (players.length === 0) {
           nameField.hidden = false;
           playerName.required = true;
           continueButton.textContent = "Join quiz";
-          status.textContent = "First visit! Choose a name for the leaderboard.";
+          entryStatus.textContent = "First visit! Choose a name for the leaderboard.";
           playerName.focus();
           return;
         }
 
-        const player = data[0];
+        currentPlayer = players[0];
         try { localStorage.setItem(storageKey, address); } catch {}
-        welcome.textContent = `Welcome, ${player.display_name}!`;
-        entry.hidden = true;
+
+        welcome.textContent = `Welcome, ${currentPlayer.display_name}!`;
+        entryStatus.textContent = "";
+        entryForm.hidden = true;
         home.hidden = false;
-        status.textContent = "";
       } catch (error) {
-        status.textContent = `Could not enter the quiz. ${error.message}`;
+        entryStatus.textContent = `Could not enter the quiz. ${error.message}`;
       } finally {
         continueButton.disabled = false;
         email.readOnly = false;
         playerName.readOnly = false;
       }
-    }
+    });
 
-    entry.addEventListener("submit", enterQuiz);
     email.addEventListener("input", resetNameField);
 
-    document.querySelector("#switch").addEventListener("click", () => {
+    questionForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!currentPlayer || submitButton.disabled) return;
+
+      const fields = new FormData(questionForm);
+      submitButton.disabled = true;
+      switchButton.disabled = true;
+      submitStatus.textContent = "Submitting…";
+
+      try {
+        await callQuizFunction("submit_question", {
+          p_player_id: currentPlayer.player_id,
+          p_question_text: fields.get("question"),
+          p_choice_a: fields.get("choice_a"),
+          p_choice_b: fields.get("choice_b"),
+          p_choice_c: fields.get("choice_c"),
+          p_choice_d: fields.get("choice_d"),
+          p_correct_choice: fields.get("correct")
+        });
+
+        questionForm.reset();
+        submitPanel.open = false;
+        submitStatus.textContent = "Question submitted! Other players can now answer it.";
+      } catch (error) {
+        submitStatus.textContent = `Could not submit the question. ${error.message}`;
+      } finally {
+        submitButton.disabled = false;
+        switchButton.disabled = false;
+      }
+    });
+
+    switchButton.addEventListener("click", () => {
+      currentPlayer = null;
       try { localStorage.removeItem(storageKey); } catch {}
-      entry.reset();
+
+      questionForm.reset();
+      submitPanel.open = false;
+      submitStatus.textContent = "";
+      welcome.textContent = "";
+
+      entryForm.reset();
       resetNameField();
       home.hidden = true;
-      entry.hidden = false;
+      entryForm.hidden = false;
       email.focus();
     });
 
     try { email.value = localStorage.getItem(storageKey) || ""; } catch {}
-    if (email.value && email.validity.valid) entry.requestSubmit();
+    if (email.value && email.validity.valid) entryForm.requestSubmit();
   </script>
 </body>
 </html>
