@@ -93,15 +93,35 @@
 
     .choice input { width: auto; flex: none; margin: 0; }
 
-    .table-wrap { overflow-x: auto; margin: 0 0 18px; }
+    .table-wrap { overflow-x: auto; margin-bottom: 18px; }
     table { width: 100%; border-collapse: collapse; font-size: .95rem; }
-    th, td { padding: 10px 5px; border-bottom: 1px solid #d6d9dc; }
+    th, td {
+      padding: 10px 5px;
+      text-align: center;
+      border-bottom: 1px solid #d6d9dc;
+    }
     th { font-size: .85rem; }
-    th, td { text-align: center; }
     th:nth-child(2), td:nth-child(2) { text-align: left; }
     tr.current-player { background: #fff0bc; font-weight: 700; }
+
+    .activity-controls { display: flex; gap: 8px; }
+    .activity-controls button[aria-pressed="false"] {
+      background: #e6e9ed;
+      color: #17243b;
+    }
+
+    .history-item {
+      padding: 16px 0;
+      border-bottom: 1px solid #d6d9dc;
+    }
+    .history-item h3 { margin: 0 0 8px; font-size: 1.05rem; }
+    .history-item p { margin: 4px 0; }
+    .history-item time { display: block; margin-top: 8px; color: #526071; font-size: .85rem; }
+    .correct { color: #24613b; font-weight: 700; }
+    .wrong { color: #9c3428; font-weight: 700; }
   </style>
 </head>
+
 <body>
   <main>
     <h1>I Think You Should Quiz</h1>
@@ -125,6 +145,7 @@
       <div class="actions">
         <button id="play-button" type="button">Play</button>
         <button id="leaderboard-button" type="button">Leaderboard</button>
+        <button id="activity-button" type="button">My Activity</button>
       </div>
 
       <details id="submit-panel">
@@ -190,6 +211,16 @@
       <button type="button" class="back secondary">Back to home</button>
     </section>
 
+    <section id="activity" hidden>
+      <h2>My Activity</h2>
+      <div class="activity-controls" role="group" aria-label="Activity type">
+        <button id="answered-button" type="button" aria-pressed="true">Answered</button>
+        <button id="submitted-button" type="button" aria-pressed="false">Submitted</button>
+      </div>
+      <div id="history"></div>
+      <button type="button" class="back secondary">Back to home</button>
+    </section>
+
     <p id="status" role="status"></p>
   </main>
 
@@ -203,6 +234,7 @@
     const home = $("#home");
     const game = $("#game");
     const leaderboard = $("#leaderboard");
+    const activity = $("#activity");
     const email = $("#email");
     const playerName = $("#player-name");
     const questionForm = $("#question-form");
@@ -214,7 +246,7 @@
     let busy = false;
 
     function show(screen) {
-      for (const section of [entry, home, game, leaderboard]) {
+      for (const section of [entry, home, game, leaderboard, activity]) {
         section.hidden = section !== screen;
       }
       status.textContent = "";
@@ -320,8 +352,8 @@
       });
     });
 
-    function choiceText(letter) {
-      return `${letter}. ${question["choice_" + letter.toLowerCase()]}`;
+    function choiceText(item, letter) {
+      return `${letter}. ${item["choice_" + letter.toLowerCase()]}`;
     }
 
     function drawQuestion() {
@@ -359,7 +391,7 @@
           radio.value = letter;
           radio.required = true;
 
-          label.append(radio, document.createTextNode(choiceText(letter)));
+          label.append(radio, document.createTextNode(choiceText(question, letter)));
           choices.append(label);
         }
 
@@ -383,8 +415,8 @@
 
         answerForm.hidden = true;
         $("#verdict").textContent = result.is_correct ? "Correct!" : "Incorrect";
-        const saved = choiceText(result.selected_choice);
-        const correct = choiceText(result.correct_choice);
+        const saved = choiceText(question, result.selected_choice);
+        const correct = choiceText(question, result.correct_choice);
         $("#answer-detail").textContent = result.is_correct
           ? `You chose ${saved}. You earned 1 point.`
           : `You chose ${saved}. The correct answer was ${correct}.`;
@@ -414,7 +446,6 @@
           const name = isCurrentPlayer
             ? `${score.display_name} (you)`
             : score.display_name;
-
           const wrongAnswers = score.total_answered - score.correct_answers;
 
           for (const value of [score.place, name, score.correct_answers, wrongAnswers]) {
@@ -427,10 +458,77 @@
       });
     }
 
+    function historyCard(item, answered) {
+      const card = document.createElement("article");
+      card.className = "history-item";
+
+      const title = document.createElement("h3");
+      title.textContent = item.question_text;
+      card.append(title);
+
+      if (answered) {
+        const verdict = document.createElement("p");
+        verdict.className = item.is_correct ? "correct" : "wrong";
+        verdict.textContent = item.is_correct ? "Correct" : "Wrong";
+
+        const pick = document.createElement("p");
+        pick.textContent = `Your answer: ${choiceText(item, item.selected_choice)}`;
+        card.append(verdict, pick);
+      }
+
+      if (!answered || !item.is_correct) {
+        const answer = document.createElement("p");
+        answer.textContent = `Correct answer: ${choiceText(item, item.correct_choice)}`;
+        card.append(answer);
+      }
+
+      const timestamp = answered ? item.answered_at : item.submitted_at;
+      const time = document.createElement("time");
+      time.dateTime = timestamp;
+      time.textContent = new Date(timestamp).toLocaleString();
+      card.append(time);
+
+      return card;
+    }
+
+    function loadActivity(type) {
+      if (busy) return;
+      show(activity);
+
+      const answered = type === "answered";
+      $("#answered-button").setAttribute("aria-pressed", String(answered));
+      $("#submitted-button").setAttribute("aria-pressed", String(!answered));
+
+      const history = $("#history");
+      history.replaceChildren();
+
+      run("Loading your questions…", async () => {
+        const functionName = answered
+          ? "get_my_answered_questions"
+          : "get_my_submitted_questions";
+        const rows = await rpc(functionName, { p_player_id: player.player_id });
+
+        if (!rows.length) {
+          status.textContent = answered
+            ? "You haven’t answered any questions yet."
+            : "You haven’t submitted any questions yet.";
+          return;
+        }
+
+        for (const item of rows) {
+          history.append(historyCard(item, answered));
+        }
+        status.textContent = "";
+      });
+    }
+
     $("#play-button").addEventListener("click", drawQuestion);
     $("#next").addEventListener("click", drawQuestion);
     $("#leaderboard-button").addEventListener("click", loadLeaderboard);
     $("#refresh-standings").addEventListener("click", loadLeaderboard);
+    $("#activity-button").addEventListener("click", () => loadActivity("answered"));
+    $("#answered-button").addEventListener("click", () => loadActivity("answered"));
+    $("#submitted-button").addEventListener("click", () => loadActivity("submitted"));
 
     document.querySelectorAll(".back").forEach(button => {
       button.addEventListener("click", () => show(home));
@@ -439,6 +537,7 @@
     $("#switch-player").addEventListener("click", () => {
       player = null;
       question = null;
+      $("#history").replaceChildren();
       try { localStorage.removeItem(storageKey); } catch {}
       entry.reset();
       questionForm.reset();
