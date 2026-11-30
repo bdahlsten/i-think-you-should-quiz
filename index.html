@@ -59,6 +59,7 @@
 
     button:disabled { opacity: .65; cursor: wait; }
     .secondary { background: #e6e9ed; color: #17243b; }
+    .danger { background: #8c3026; }
     .back { margin-top: 14px; }
 
     details {
@@ -104,19 +105,24 @@
     th:nth-child(2), td:nth-child(2) { text-align: left; }
     tr.current-player { background: #fff0bc; font-weight: 700; }
 
-    .activity-controls { display: flex; gap: 8px; }
-    .activity-controls button[aria-pressed="false"] {
+    .button-row { display: flex; gap: 8px; }
+    .button-row > button { flex: 1; }
+    .button-row button[aria-pressed="false"] {
       background: #e6e9ed;
       color: #17243b;
     }
 
-    .history-item {
-      padding: 16px 0;
-      border-bottom: 1px solid #d6d9dc;
-    }
+    .history-item { padding: 16px 0; border-bottom: 1px solid #d6d9dc; }
     .history-item h3 { margin: 0 0 8px; font-size: 1.05rem; }
     .history-item p { margin: 4px 0; }
-    .history-item time { display: block; margin-top: 8px; color: #526071; font-size: .85rem; }
+    .history-item .group-counts { margin-top: 10px; font-weight: 650; }
+    .history-item time {
+      display: block;
+      margin-top: 8px;
+      color: #526071;
+      font-size: .85rem;
+    }
+    .history-item .button-row { margin-top: 10px; }
     .correct { color: #24613b; font-weight: 700; }
     .wrong { color: #9c3428; font-weight: 700; }
   </style>
@@ -141,7 +147,6 @@
 
     <section id="home" hidden>
       <h2 id="welcome"></h2>
-
       <div class="actions">
         <button id="play-button" type="button">Play</button>
         <button id="leaderboard-button" type="button">Leaderboard</button>
@@ -150,24 +155,7 @@
 
       <details id="submit-panel">
         <summary>Submit a question</summary>
-        <form id="question-form">
-          <label>Question <textarea name="question" rows="3" required></textarea></label>
-          <label>Choice A <input name="choice_a" required></label>
-          <label>Choice B <input name="choice_b" required></label>
-          <label>Choice C <input name="choice_c" required></label>
-          <label>Choice D <input name="choice_d" required></label>
-          <label>
-            Correct answer
-            <select name="correct" required>
-              <option value="">Choose the correct answer</option>
-              <option value="A">Choice A</option>
-              <option value="B">Choice B</option>
-              <option value="C">Choice C</option>
-              <option value="D">Choice D</option>
-            </select>
-          </label>
-          <button type="submit">Submit question</button>
-        </form>
+        <form id="question-form"></form>
       </details>
 
       <button id="switch-player" type="button" class="secondary">Switch player</button>
@@ -189,7 +177,7 @@
       </div>
 
       <button id="next" type="button" hidden>Next question</button>
-      <button type="button" class="back secondary">Back to home</button>
+      <button type="button" class="back secondary home-button">Back to home</button>
     </section>
 
     <section id="leaderboard" hidden>
@@ -208,45 +196,81 @@
         </table>
       </div>
       <button id="refresh-standings" type="button">Refresh standings</button>
-      <button type="button" class="back secondary">Back to home</button>
+      <button type="button" class="back secondary home-button">Back to home</button>
     </section>
 
     <section id="activity" hidden>
       <h2>My Activity</h2>
-      <div class="activity-controls" role="group" aria-label="Activity type">
+      <div class="button-row" role="group" aria-label="Activity type">
         <button id="answered-button" type="button" aria-pressed="true">Answered</button>
         <button id="submitted-button" type="button" aria-pressed="false">Submitted</button>
       </div>
       <div id="history"></div>
-      <button type="button" class="back secondary">Back to home</button>
+      <button type="button" class="back secondary home-button">Back to home</button>
+    </section>
+
+    <section id="editor" hidden>
+      <h2>Edit question</h2>
+      <form id="edit-form"></form>
+      <button id="cancel-edit" type="button" class="back secondary">
+        Back to submitted questions
+      </button>
     </section>
 
     <p id="status" role="status"></p>
   </main>
+
+  <template id="question-fields">
+    <label>Question <textarea name="question" rows="3" required></textarea></label>
+    <label>Choice A <input name="choice_a" required></label>
+    <label>Choice B <input name="choice_b" required></label>
+    <label>Choice C <input name="choice_c" required></label>
+    <label>Choice D <input name="choice_d" required></label>
+    <label>
+      Correct answer
+      <select name="correct" required>
+        <option value="">Choose the correct answer</option>
+        <option value="A">Choice A</option>
+        <option value="B">Choice B</option>
+        <option value="C">Choice C</option>
+        <option value="D">Choice D</option>
+      </select>
+    </label>
+    <button type="submit">Submit question</button>
+  </template>
 
   <script>
     const projectUrl = "https://vuzakdgeziqtgicttmeu.supabase.co";
     const publishableKey = "sb_publishable_L3NvQHfdF6_6kO2kcYWEWg_iYduQMH8";
     const storageKey = "itysq.playerEmail";
 
-    const $ = (selector) => document.querySelector(selector);
+    const $ = selector => document.querySelector(selector);
     const entry = $("#entry-form");
     const home = $("#home");
     const game = $("#game");
     const leaderboard = $("#leaderboard");
     const activity = $("#activity");
+    const editor = $("#editor");
     const email = $("#email");
     const playerName = $("#player-name");
     const questionForm = $("#question-form");
+    const editForm = $("#edit-form");
     const answerForm = $("#answer-form");
     const status = $("#status");
+    const letters = ["A", "B", "C", "D"];
 
     let player = null;
     let question = null;
+    let editingId = null;
     let busy = false;
 
+    for (const form of [questionForm, editForm]) {
+      form.append($("#question-fields").content.cloneNode(true));
+    }
+    editForm.querySelector("button").textContent = "Save changes";
+
     function show(screen) {
-      for (const section of [entry, home, game, leaderboard, activity]) {
+      for (const section of [entry, home, game, leaderboard, activity, editor]) {
         section.hidden = section !== screen;
       }
       status.textContent = "";
@@ -266,13 +290,14 @@
         const error = await response.json().catch(() => null);
         throw new Error(error?.message || `Request failed (${response.status}).`);
       }
-      return response.json();
+
+      const text = await response.text();
+      return text.trim() ? JSON.parse(text) : null;
     }
 
     async function run(message, action) {
       if (busy) return;
       busy = true;
-
       const controls = document.querySelectorAll("button, input, textarea, select");
       controls.forEach(control => { control.disabled = true; });
       status.textContent = message;
@@ -297,7 +322,7 @@
 
     email.addEventListener("input", resetNameField);
 
-    entry.addEventListener("submit", async (event) => {
+    entry.addEventListener("submit", async event => {
       event.preventDefault();
       const address = email.value.trim().toLowerCase();
       const name = $("#name-field").hidden ? null : playerName.value.trim();
@@ -331,21 +356,25 @@
       if (!entry.hidden && !$("#name-field").hidden) playerName.focus();
     });
 
-    questionForm.addEventListener("submit", (event) => {
+    function questionParameters(form) {
+      const fields = new FormData(form);
+      return {
+        p_player_id: player.player_id,
+        p_question_text: fields.get("question"),
+        p_choice_a: fields.get("choice_a"),
+        p_choice_b: fields.get("choice_b"),
+        p_choice_c: fields.get("choice_c"),
+        p_choice_d: fields.get("choice_d"),
+        p_correct_choice: fields.get("correct")
+      };
+    }
+
+    questionForm.addEventListener("submit", event => {
       event.preventDefault();
-      const fields = new FormData(questionForm);
+      const args = questionParameters(questionForm);
 
       run("Submitting…", async () => {
-        await rpc("submit_question", {
-          p_player_id: player.player_id,
-          p_question_text: fields.get("question"),
-          p_choice_a: fields.get("choice_a"),
-          p_choice_b: fields.get("choice_b"),
-          p_choice_c: fields.get("choice_c"),
-          p_choice_d: fields.get("choice_d"),
-          p_correct_choice: fields.get("correct")
-        });
-
+        await rpc("submit_question", args);
         questionForm.reset();
         $("#submit-panel").open = false;
         status.textContent = "Question submitted! Other players can now answer it.";
@@ -381,7 +410,7 @@
         const choices = $("#choices");
         choices.replaceChildren();
 
-        for (const letter of ["A", "B", "C", "D"]) {
+        for (const letter of letters) {
           const label = document.createElement("label");
           label.className = "choice";
 
@@ -401,18 +430,34 @@
       });
     }
 
-    answerForm.addEventListener("submit", (event) => {
+    answerForm.addEventListener("submit", event => {
       event.preventDefault();
       const selected = new FormData(answerForm).get("answer");
       if (!question || !selected) return;
 
       run("Checking your answer…", async () => {
-        const [result] = await rpc("submit_answer", {
-          p_player_id: player.player_id,
-          p_question_id: question.question_id,
-          p_selected_choice: selected
-        });
+        let rows;
+        try {
+          rows = await rpc("submit_answer", {
+            p_player_id: player.player_id,
+            p_question_id: question.question_id,
+            p_selected_choice: selected
+          });
+        } catch (error) {
+          const stale = error.message.includes("updated or removed") ||
+                        error.message.includes("not your current question");
+          if (!stale) throw error;
 
+          question = null;
+          answerForm.hidden = true;
+          $("#result").hidden = true;
+          $("#next").textContent = "Draw another question";
+          $("#next").hidden = false;
+          status.textContent = "This question is no longer available. No attempt was counted.";
+          return;
+        }
+
+        const result = rows[0];
         answerForm.hidden = true;
         $("#verdict").textContent = result.is_correct ? "Correct!" : "Incorrect";
         const saved = choiceText(question, result.selected_choice);
@@ -440,15 +485,12 @@
 
         for (const score of rows) {
           const row = body.insertRow();
-          const isCurrentPlayer = score.player_id === player.player_id;
-          row.classList.toggle("current-player", isCurrentPlayer);
+          const isCurrent = score.player_id === player.player_id;
+          row.classList.toggle("current-player", isCurrent);
+          const name = isCurrent ? `${score.display_name} (you)` : score.display_name;
+          const wrong = score.total_answered - score.correct_answers;
 
-          const name = isCurrentPlayer
-            ? `${score.display_name} (you)`
-            : score.display_name;
-          const wrongAnswers = score.total_answered - score.correct_answers;
-
-          for (const value of [score.place, name, score.correct_answers, wrongAnswers]) {
+          for (const value of [score.place, name, score.correct_answers, wrong]) {
             row.insertCell().textContent = value;
           }
         }
@@ -456,6 +498,29 @@
         $("#standings").hidden = rows.length === 0;
         status.textContent = rows.length ? "" : "No players yet.";
       });
+    }
+
+    function actionButton(label, className, action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.className = className;
+      button.addEventListener("click", action);
+      return button;
+    }
+
+    function startEdit(item) {
+      editingId = item.question_id;
+      editForm.elements.namedItem("question").value = item.question_text;
+
+      for (const letter of letters) {
+        const key = "choice_" + letter.toLowerCase();
+        editForm.elements.namedItem(key).value = item[key];
+      }
+
+      editForm.elements.namedItem("correct").value = item.correct_choice;
+      show(editor);
+      editForm.elements.namedItem("question").focus();
     }
 
     function historyCard(item, answered) {
@@ -469,7 +534,7 @@
       if (answered) {
         const verdict = document.createElement("p");
         verdict.className = item.is_correct ? "correct" : "wrong";
-        verdict.textContent = item.is_correct ? "Correct" : "Wrong";
+        verdict.textContent = item.is_correct ? "You got it correct" : "You got it wrong";
 
         const pick = document.createElement("p");
         pick.textContent = `Your answer: ${choiceText(item, item.selected_choice)}`;
@@ -482,45 +547,124 @@
         card.append(answer);
       }
 
+      const counts = document.createElement("p");
+      counts.className = "group-counts";
+      counts.textContent = `Players: ${item.correct_count} correct · ${item.wrong_count} wrong`;
+      card.append(counts);
+
       const timestamp = answered ? item.answered_at : item.submitted_at;
       const time = document.createElement("time");
       time.dateTime = timestamp;
       time.textContent = new Date(timestamp).toLocaleString();
       card.append(time);
 
+      if (item.retired_at) {
+        const retired = document.createElement("p");
+        retired.textContent = "Retired";
+        card.append(retired);
+      } else if (!answered) {
+        const actions = document.createElement("div");
+        actions.className = "button-row";
+
+        if (Number(item.answer_count) === 0) {
+          actions.append(
+            actionButton("Edit", "secondary", () => startEdit(item)),
+            actionButton("Delete", "danger", () => confirmRemoval(item, "delete"))
+          );
+        } else {
+          actions.append(
+            actionButton("Retire", "secondary", () => confirmRemoval(item, "retire"))
+          );
+        }
+
+        card.append(actions);
+      }
+
       return card;
     }
 
-    function loadActivity(type) {
-      if (busy) return;
-      show(activity);
-
+    async function renderActivity(type) {
       const answered = type === "answered";
+      show(activity);
       $("#answered-button").setAttribute("aria-pressed", String(answered));
       $("#submitted-button").setAttribute("aria-pressed", String(!answered));
 
       const history = $("#history");
       history.replaceChildren();
+      status.textContent = "Loading your questions…";
 
-      run("Loading your questions…", async () => {
-        const functionName = answered
-          ? "get_my_answered_questions"
-          : "get_my_submitted_questions";
-        const rows = await rpc(functionName, { p_player_id: player.player_id });
+      const rows = await rpc("get_my_question_activity", {
+        p_player_id: player.player_id,
+        p_view: type
+      });
 
-        if (!rows.length) {
-          status.textContent = answered
-            ? "You haven’t answered any questions yet."
-            : "You haven’t submitted any questions yet.";
-          return;
-        }
+      if (!rows.length) {
+        status.textContent = answered
+          ? "You haven’t answered any questions yet."
+          : "You have no submitted questions to show.";
+        return;
+      }
 
-        for (const item of rows) {
-          history.append(historyCard(item, answered));
-        }
-        status.textContent = "";
+      for (const item of rows) {
+        history.append(historyCard(item, answered));
+      }
+      status.textContent = "";
+    }
+
+    function loadActivity(type) {
+      return run("Loading your questions…", () => renderActivity(type));
+    }
+
+    async function afterChange(message) {
+      try {
+        await renderActivity("submitted");
+        status.textContent = message;
+      } catch {
+        status.textContent = `${message} Tap Submitted to reload your list.`;
+      }
+    }
+
+    editForm.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!editingId) return;
+
+      const args = questionParameters(editForm);
+      args.p_question_id = editingId;
+
+      run("Saving changes…", async () => {
+        await rpc("edit_my_question", args);
+        editingId = null;
+        editForm.reset();
+        await afterChange("Changes saved.");
+      });
+    });
+
+    function confirmRemoval(item, action) {
+      if (busy) return;
+
+      const deleting = action === "delete";
+      const message = deleting
+        ? `Delete this unanswered question?\n\n${item.question_text}`
+        : `Retire this question?\n\n${item.question_text}\n\nIt will leave the play pool. Existing answers and scores will still count.`;
+
+      if (!window.confirm(message)) return;
+
+      run(deleting ? "Deleting…" : "Retiring…", async () => {
+        await rpc("remove_my_question", {
+          p_player_id: player.player_id,
+          p_question_id: item.question_id,
+          p_action: action
+        });
+
+        await afterChange(deleting ? "Question deleted." : "Question retired.");
       });
     }
+
+    $("#cancel-edit").addEventListener("click", () => {
+      editingId = null;
+      editForm.reset();
+      loadActivity("submitted");
+    });
 
     $("#play-button").addEventListener("click", drawQuestion);
     $("#next").addEventListener("click", drawQuestion);
@@ -530,17 +674,19 @@
     $("#answered-button").addEventListener("click", () => loadActivity("answered"));
     $("#submitted-button").addEventListener("click", () => loadActivity("submitted"));
 
-    document.querySelectorAll(".back").forEach(button => {
+    document.querySelectorAll(".home-button").forEach(button => {
       button.addEventListener("click", () => show(home));
     });
 
     $("#switch-player").addEventListener("click", () => {
       player = null;
       question = null;
+      editingId = null;
       $("#history").replaceChildren();
       try { localStorage.removeItem(storageKey); } catch {}
       entry.reset();
       questionForm.reset();
+      editForm.reset();
       $("#submit-panel").open = false;
       resetNameField();
       show(entry);
