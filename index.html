@@ -21,8 +21,8 @@
     }
 
     main {
-      width: min(100%, 460px);
-      padding: clamp(24px, 6vw, 40px);
+      width: min(100%, 480px);
+      padding: clamp(20px, 5vw, 40px);
       background: #fffaf0;
       border-top: 8px solid #ffbc42;
       border-radius: 12px;
@@ -31,7 +31,7 @@
 
     h1 { margin: 0 0 8px; font-size: 2.4rem; line-height: 1; }
     p { line-height: 1.5; }
-    form, .choices { display: grid; gap: 14px; }
+    form, .choices, .actions { display: grid; gap: 12px; }
     label { display: grid; gap: 6px; font-weight: 650; }
 
     input, textarea, select, button {
@@ -59,7 +59,7 @@
 
     button:disabled { opacity: .65; cursor: wait; }
     .secondary { background: #e6e9ed; color: #17243b; }
-    #back { margin-top: 14px; }
+    .back { margin-top: 14px; }
 
     details {
       margin: 16px 0;
@@ -92,6 +92,14 @@
     }
 
     .choice input { width: auto; flex: none; margin: 0; }
+
+    .table-wrap { overflow-x: auto; margin: 0 0 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+    th, td { padding: 10px 5px; border-bottom: 1px solid #d6d9dc; }
+    th { font-size: .85rem; }
+    th, td { text-align: center; }
+    th:nth-child(2), td:nth-child(2) { text-align: left; }
+    tr.current-player { background: #fff0bc; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -113,7 +121,11 @@
 
     <section id="home" hidden>
       <h2 id="welcome"></h2>
-      <button id="play-button" type="button">Play</button>
+
+      <div class="actions">
+        <button id="play-button" type="button">Play</button>
+        <button id="leaderboard-button" type="button">Leaderboard</button>
+      </div>
 
       <details id="submit-panel">
         <summary>Submit a question</summary>
@@ -156,7 +168,26 @@
       </div>
 
       <button id="next" type="button" hidden>Next question</button>
-      <button id="back" type="button" class="secondary">Back to home</button>
+      <button type="button" class="back secondary">Back to home</button>
+    </section>
+
+    <section id="leaderboard" hidden>
+      <h2>Leaderboard</h2>
+      <div id="standings" class="table-wrap" hidden>
+        <table aria-label="Quiz standings">
+          <thead>
+            <tr>
+              <th scope="col">Rank</th>
+              <th scope="col">Player</th>
+              <th scope="col">Correct</th>
+              <th scope="col">Answered</th>
+            </tr>
+          </thead>
+          <tbody id="standings-body"></tbody>
+        </table>
+      </div>
+      <button id="refresh-standings" type="button">Refresh standings</button>
+      <button type="button" class="back secondary">Back to home</button>
     </section>
 
     <p id="status" role="status"></p>
@@ -171,6 +202,7 @@
     const entry = $("#entry-form");
     const home = $("#home");
     const game = $("#game");
+    const leaderboard = $("#leaderboard");
     const email = $("#email");
     const playerName = $("#player-name");
     const questionForm = $("#question-form");
@@ -182,7 +214,7 @@
     let busy = false;
 
     function show(screen) {
-      for (const section of [entry, home, game]) {
+      for (const section of [entry, home, game, leaderboard]) {
         section.hidden = section !== screen;
       }
       status.textContent = "";
@@ -208,6 +240,7 @@
     async function run(message, action) {
       if (busy) return;
       busy = true;
+
       const controls = document.querySelectorAll("button, input, textarea, select");
       controls.forEach(control => { control.disabled = true; });
       status.textContent = message;
@@ -363,9 +396,43 @@
       });
     });
 
+    function loadLeaderboard() {
+      if (busy) return;
+      show(leaderboard);
+      $("#standings").hidden = true;
+
+      run("Loading standings…", async () => {
+        const rows = await rpc("get_leaderboard", {});
+        const body = $("#standings-body");
+        body.replaceChildren();
+
+        for (const score of rows) {
+          const row = body.insertRow();
+          const isCurrentPlayer = score.player_id === player.player_id;
+          row.classList.toggle("current-player", isCurrentPlayer);
+
+          const name = isCurrentPlayer
+            ? `${score.display_name} (you)`
+            : score.display_name;
+
+          for (const value of [score.place, name, score.correct_answers, score.total_answered]) {
+            row.insertCell().textContent = value;
+          }
+        }
+
+        $("#standings").hidden = rows.length === 0;
+        status.textContent = rows.length ? "" : "No players yet.";
+      });
+    }
+
     $("#play-button").addEventListener("click", drawQuestion);
     $("#next").addEventListener("click", drawQuestion);
-    $("#back").addEventListener("click", () => show(home));
+    $("#leaderboard-button").addEventListener("click", loadLeaderboard);
+    $("#refresh-standings").addEventListener("click", loadLeaderboard);
+
+    document.querySelectorAll(".back").forEach(button => {
+      button.addEventListener("click", () => show(home));
+    });
 
     $("#switch-player").addEventListener("click", () => {
       player = null;
